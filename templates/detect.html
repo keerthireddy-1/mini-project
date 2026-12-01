@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="panel">
+  <h2>Misinformation Detection</h2>
+  <form method="post">
+    <textarea name="text" placeholder="Paste a news article or social media message here..." required>{{ text }}</textarea>
+    <button type="submit" class="btn">🔍 Analyse Text</button>
+  </form>
+
+  {% if error %}
+    <div class="result warn">{{ error }}</div>
+  {% endif %}
+
+  {% if result %}
+  <div class="result {{ 'bad' if result.misleading else 'good' }}">
+    <span class="badge">{{ result.label }}</span>
+    <p>Model confidence indicator: <b>{{ result.confidence }}%</b></p>
+    <p>Words that influenced this prediction:</p>
+    <div class="chips">
+      {% for w in result.words %}
+        <span class="chip {{ w.direction }}">{{ w.word }}</span>
+      {% endfor %}
+    </div>
+    <small>This is a statistical prediction from a text classifier, not a fact-check. Always verify with trusted sources.</small>
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

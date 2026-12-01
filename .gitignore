@@ -1,0 +1,26 @@
+#python virtual environments
+
+.venv/
+venv/
+env/
+
+#python cache
+__pycache__/
+*.py[cod]
+
+#secrets
+.env
+.env.*
+
+#datasets files(keep them locally)
+data/*.csv
+
+#model files
+models/*.pkl
+models/*.joblib
+
+# Environment variables
+.env
+
+#editor files
+.vscode/

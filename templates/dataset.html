@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="panel">
+  <h2>Dataset Overview</h2>
+  {% if metrics %}
+  <table>
+    <tr><th>Total records</th><td>{{ metrics.records }}</td></tr>
+    <tr><th>Genuine articles</th><td>{{ metrics.genuine }}</td></tr>
+    <tr><th>Misleading articles</th><td>{{ metrics.misleading }}</td></tr>
+    <tr><th>Training samples</th><td>{{ metrics.train_size }}</td></tr>
+    <tr><th>Test samples</th><td>{{ metrics.test_size }}</td></tr>
+    <tr><th>Test accuracy (Linear SVM)</th><td>{{ metrics.accuracy }}%</td></tr>
+  </table>
+  {% else %}
+  <p>No metrics yet. Run <code>python train_model.py</code> first.</p>
+  {% endif %}
+</section>
+{% endblock %}

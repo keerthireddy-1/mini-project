@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="cards">
+  <div class="card green"><h3>Users</h3><p class="big">{{ total_users }}</p></div>
+  <div class="card blue"><h3>Sharing Links</h3><p class="big">{{ total_edges }}</p></div>
+  <div class="card purple"><h3>Graph Source</h3><p>{{ source }}</p></div>
+</div>
+
+<div class="grid2">
+  <section class="panel">
+    <h2>Information Propagation Network</h2>
+    <div id="graph" class="tall"></div>
+    <div class="legend">
+      <span><i class="dot high"></i> High activity</span>
+      <span><i class="dot medium"></i> Medium activity</span>
+      <span><i class="dot low"></i> Low activity</span>
+      <span>→ information sharing</span>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>Top Spreaders</h2>
+    <table>
+      <tr><th>User</th><th>Shares sent</th><th>Connections</th></tr>
+      {% for u in top %}
+      <tr><td>{{ u.name }}</td><td>{{ u.shares }}</td><td>{{ u.connections }}</td></tr>
+      {% endfor %}
+    </table>
+    <p><small>Users with many connections can spread content to a much larger audience.</small></p>
+  </section>
+</div>
+
+<script src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js"></script>
+<script src="{{ url_for('static', filename='graph.js') }}"></script>
+<script>drawGraph("graph");</script>
+{% endblock %}

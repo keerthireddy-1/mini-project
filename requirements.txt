@@ -1,0 +1,6 @@
+flask
+pandas
+scikit-learn
+joblib
+neo4j
+networkx

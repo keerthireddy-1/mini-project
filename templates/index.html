@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="cards">
+  <div class="card blue"><h3>Dataset Records</h3><p class="big">{{ stats.records }}</p><small>Total records in the dataset</small></div>
+  <div class="card purple"><h3>Text Predictions</h3><p class="big">{{ stats.predictions }}</p><small>Total text analyses performed</small></div>
+  <div class="card green"><h3>Connected Users</h3><p class="big">{{ stats.users }}</p><small>Total users in the network</small></div>
+</div>
+
+<div class="grid2">
+  <section class="panel">
+    <h2>Misinformation Detection</h2>
+    <form action="{{ url_for('detect') }}" method="post">
+      <textarea name="text" placeholder="Paste a news article or social media message here..." required></textarea>
+      <button type="submit" class="btn">🔍 Analyse Text</button>
+    </form>
+  </section>
+
+  <section class="panel">
+    <h2>Information Propagation Network</h2>
+    <div id="graph"></div>
+    <div class="legend">
+      <span><i class="dot high"></i> High activity (more connections)</span>
+      <span><i class="dot medium"></i> Medium activity</span>
+      <span><i class="dot low"></i> Low activity</span>
+    </div>
+  </section>
+</div>
+
+<script src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js"></script>
+<script src="{{ url_for('static', filename='graph.js') }}"></script>
+<script>drawGraph("graph");</script>
+{% endblock %}
