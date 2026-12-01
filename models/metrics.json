@@ -1,0 +1,8 @@
+{
+  "records": 41329,
+  "genuine": 21575,
+  "misleading": 19754,
+  "accuracy": 98.92,
+  "train_size": 33063,
+  "test_size": 8266
+}

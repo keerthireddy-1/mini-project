@@ -7,6 +7,7 @@ from flask import Flask, render_template, request, jsonify
 from database import init_db, save_prediction, count
 from neo4j_graph import get_graph
 from text_utils import clean_text
+from verifier import analyse_input
 
 app = Flask(__name__)
 init_db()
@@ -31,17 +32,8 @@ def predict(text):
     cleaned = clean_text(text)
     vec = vectorizer.transform([cleaned])
     score = float(model.decision_function(vec)[0])
-    label = "Potentially Misleading" if score > 0 else "Likely Genuine"
     confidence = round(100 / (1 + math.exp(-2 * abs(score))), 1)  # rough indicator, not calibrated
-
-    features = vectorizer.get_feature_names_out()
-    coefs = model.coef_[0]
-    idx = vec.nonzero()[1]
-    contrib = sorted(((features[i], vec[0, i] * coefs[i]) for i in idx),
-                     key=lambda x: abs(x[1]), reverse=True)[:6]
-    words = [{"word": w, "direction": "misleading" if v > 0 else "genuine"} for w, v in contrib]
-    return {"label": label, "confidence": confidence, "words": words,
-            "misleading": score > 0}
+    return {"misleading": score > 0, "score": score, "confidence": confidence}
 
 
 @app.route("/")
@@ -57,17 +49,21 @@ def index():
 
 @app.route("/detect", methods=["GET", "POST"])
 def detect():
-    text, result, error = "", None, None
+    text, report, error = "", None, None
     if request.method == "POST":
         text = request.form.get("text", "").strip()
-        if len(text) < 20:
-            error = "Please paste at least a sentence or two."
-        elif model is None:
+        if len(text) < 10:
+            error = "Please paste a news link or a few sentences of text."
+        elif model is None or vectorizer is None:
             error = "Model not trained yet. Run: python train_model.py"
         else:
-            result = predict(text)
-            save_prediction(text[:500], result["label"], result["confidence"])
-    return render_template("detect.html", active="detect", text=text, result=result, error=error)
+            report = analyse_input(text, predict)
+            if "error" in report:
+                error = report["error"]
+                report = None
+            else:
+                save_prediction(text[:500], report["verdict"], report["model_confidence"])
+    return render_template("detect.html", active="detect", text=text, report=report, error=error)
 
 
 @app.route("/propagation")

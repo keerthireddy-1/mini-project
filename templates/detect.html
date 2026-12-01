@@ -3,26 +3,105 @@
 <section class="panel">
   <h2>Misinformation Detection</h2>
   <form method="post">
-    <textarea name="text" placeholder="Paste a news article or social media message here..." required>{{ text }}</textarea>
-    <button type="submit" class="btn">🔍 Analyse Text</button>
+    <textarea name="text" placeholder="Paste a news link (https://...) or a news article / WhatsApp message here..." required>{{ text }}</textarea>
+    <button type="submit" class="btn">🔍 Check this news</button>
   </form>
-
   {% if error %}
     <div class="result warn">{{ error }}</div>
   {% endif %}
+</section>
 
-  {% if result %}
-  <div class="result {{ 'bad' if result.misleading else 'good' }}">
-    <span class="badge">{{ result.label }}</span>
-    <p>Model confidence indicator: <b>{{ result.confidence }}%</b></p>
-    <p>Words that influenced this prediction:</p>
-    <div class="chips">
-      {% for w in result.words %}
-        <span class="chip {{ w.direction }}">{{ w.word }}</span>
-      {% endfor %}
-    </div>
-    <small>This is a statistical prediction from a text classifier, not a fact-check. Always verify with trusted sources.</small>
+{% if report %}
+<section class="panel">
+  <div class="verdict {{ report.level }}">
+    <span class="badge">{{ report.verdict }}</span>
+    {% if report.title %}<h3>{{ report.title }}</h3>{% endif %}
+    {% if report.domain %}<p class="muted">Source website: {{ report.domain }}</p>{% endif %}
+    {% if report.excerpt and not report.title %}<p class="muted">"{{ report.excerpt }}"</p>{% endif %}
+    <p class="muted">Searched news for: <i>{{ report.query }}</i></p>
+    {% for n in report.notes %}<p class="muted">ℹ️ {{ n }}</p>{% endfor %}
   </div>
+
+  <h2>Why we say this</h2>
+  <ul class="reasons">
+    {% for r in report.reasons %}
+    <li class="{{ r.level }}">
+      <b>{{ '❌' if r.level == 'bad' else ('⚠️' if r.level == 'warn' else '✅') }} {{ r.title }}</b>
+      <p>{{ r.detail }}</p>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+
+{% if report.fact_checks or report.trusted %}
+<section class="panel">
+  <h2>What trusted sources say</h2>
+  {% if report.fact_checks %}
+    <h3>Fact-checks</h3>
+    <ul class="links">
+      {% for a in report.fact_checks %}
+      <li><a href="{{ a.link }}" target="_blank" rel="noopener">{{ a.title }}</a>
+        <small>{{ a.source }} · {{ a.when }}</small></li>
+      {% endfor %}
+    </ul>
+  {% endif %}
+  {% if report.trusted %}
+    <h3>Reported by established outlets</h3>
+    <ul class="links">
+      {% for a in report.trusted %}
+      <li><a href="{{ a.link }}" target="_blank" rel="noopener">{{ a.title }}</a>
+        <small>{{ a.source }} · {{ a.when }}</small></li>
+      {% endfor %}
+    </ul>
   {% endif %}
 </section>
+{% endif %}
+
+<section class="panel">
+  <h2>How it circulated</h2>
+  <p>{{ report.spread_summary }}</p>
+  {% if report.graph.nodes|length > 1 %}
+    <div id="spread" class="spread"></div>
+    <div class="legend">
+      <span><i class="dot" style="background:#d92d3a"></i> The claim</span>
+      <span><i class="dot" style="background:#2ecc71"></i> Established outlet</span>
+      <span><i class="dot" style="background:#1d6fdc"></i> Fact-checker</span>
+      <span><i class="dot" style="background:#e67e22"></i> Other website</span>
+    </div>
+    <p><small>Numbers show the order in which each outlet first appeared in the search results.</small></p>
+  {% endif %}
+  {% if report.timeline %}
+  <h3>Timeline</h3>
+  <ol class="timeline">
+    {% for t in report.timeline %}
+    <li class="{{ t.kind }}">
+      <span class="when">{{ t.when }}</span>
+      <b>{{ t.source }}</b>
+      <a href="{{ t.link }}" target="_blank" rel="noopener">{{ t.title }}</a>
+    </li>
+    {% endfor %}
+  </ol>
+  {% endif %}
+  <small>Spread is traced through news websites only. Sharing on WhatsApp, X or Instagram cannot be tracked without data from those platforms.</small>
+</section>
+
+<small class="disclaimer">This is an automated assessment based on news coverage, fact-checks and writing style, not a final fact-check. Always verify with trusted sources.</small>
+
+{% if report.graph.nodes|length > 1 %}
+<script src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js"></script>
+<script>
+  const g = {{ report.graph|tojson }};
+  new vis.Network(
+    document.getElementById("spread"),
+    { nodes: new vis.DataSet(g.nodes), edges: new vis.DataSet(g.edges) },
+    {
+      nodes: { shape: "dot", font: { size: 13 } },
+      edges: { arrows: "to", color: { color: "#9bb8e8" }, smooth: false },
+      physics: { stabilization: true },
+      interaction: { hover: true }
+    }
+  );
+</script>
+{% endif %}
+{% endif %}
 {% endblock %}

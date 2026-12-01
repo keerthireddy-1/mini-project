@@ -4,3 +4,7 @@ scikit-learn
 joblib
 neo4j
 networkx
+requests
+beautifulsoup4
+trafilatura
+feedparser
