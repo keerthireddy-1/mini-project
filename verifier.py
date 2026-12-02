@@ -1067,36 +1067,21 @@ def analyse_input(raw, predict_fn):
 
     # ---------------- FINAL VERDICT ----------------
 
-    if fact_flagged:
-      verdict = "Likely Misleading"
-      level = "bad"
-
+    if fact_flagged or pred["misleading"]:
+        verdict = "Likely Misleading"
+        level = "bad"
     elif outdated_info["is_outdated"]:
-      verdict = "Potentially Outdated"
-      level = "warn"
-
-    elif (
-      is_link
-      and article_fetched
-      and site_trusted
-   ):
-      verdict = "Authentic Article - Claim Needs Corroboration"
-      level = "warn"
-
-    elif (
-      search_ok
-      and len(trusted_sources) >= 2
-      and not pred["misleading"]
-      and not fact_checks
-      and not style_hits
-   ):
-      verdict = "Likely Genuine"
-      level = "good"
-
+        verdict = "Potentially Outdated"
+        level = "warn"
+    elif is_link and article_fetched and site_trusted:
+        verdict = "Authentic Article - Claim Needs Corroboration"
+        level = "warn"
+    elif search_ok and len(trusted_sources) >= 2 and not fact_checks and not style_hits:
+        verdict = "Likely Genuine"
+        level = "good"
     else:
-       verdict = "Unverified - Be Cautious"
-       level = "warn"
-
+        verdict = "Unverified - Be Cautious"
+        level = "warn"
     # ---------------- TIMELINE ----------------
 
     items = []

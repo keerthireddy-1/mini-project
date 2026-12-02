@@ -1,0 +1,242 @@
+{% extends "base.html" %}
+{% block content %}
+<style>
+  .ap-box { background:#fff; border-radius:10px; padding:18px; margin-bottom:18px; box-shadow:0 1px 4px rgba(0,0,0,.1); }
+  .ap-box textarea { width:100%; height:110px; padding:10px; font-size:15px; box-sizing:border-box; }
+  .ap-box button { background:#2f6fed; color:#fff; border:0; padding:10px 22px; font-size:15px; border-radius:6px; cursor:pointer; margin-top:10px; }
+  .ap-box button:disabled { background:#999; }
+  #ap-error { color:#c0392b; margin-top:10px; }
+  #ap-result { display:none; }
+  .ap-fake { color:#c0392b; } .ap-real { color:#27ae60; }
+  .ap-cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; }
+  .ap-card { background:#eef2fb; border-radius:8px; padding:12px; text-align:center; }
+  .ap-card b { display:block; font-size:22px; margin-top:4px; }
+  .ap-row { display:grid; grid-template-columns:1fr 1fr; gap:18px; }
+  @media (max-width:800px) { .ap-row { grid-template-columns:1fr; } }
+  #ap-graph { width:100%; height:500px; background:#fafbfd; border-radius:8px; }
+  .ap-note { font-size:13px; color:#666; }
+</style>
+
+<h1>Article Propagation Analysis</h1>
+
+<div class="ap-box">
+  <textarea id="articleInput" placeholder="Paste a news link or article text"></textarea>
+  <button id="apBtn" onclick="runAnalysis()">Analyze Propagation</button>
+  <div id="ap-error"></div>
+</div>
+
+<div id="ap-result">
+  <div class="ap-box">
+    <div style="font-size:20px;font-weight:bold">Verdict: <span id="ap-verdict"></span></div>
+    <div id="ap-title" class="ap-note"></div>
+  </div>
+
+  <div class="ap-box"><div class="ap-cards" id="ap-cards"></div></div>
+
+  <div class="ap-box">
+    <h3>Spread Network</h3>
+    <svg id="ap-graph"></svg>
+    <div id="ap-legend" style="margin-top:8px;font-size:13px;"></div>
+    <div id="ap-info" class="ap-note" style="min-height:20px;margin-top:6px;">Hover over a person to see how the article reached them. Drag nodes to rearrange.</div>
+    <h4 style="margin-top:16px;">Who shared with whom</h4>
+    <div id="ap-paths" style="max-height:220px;overflow:auto;font-size:14px;"></div>
+  </div>
+
+  <div class="ap-row">
+    <div class="ap-box"><h3>Cumulative Shares Over Time</h3><canvas id="timelineChart"></canvas></div>
+    <div class="ap-box"><h3>Users by Depth</h3><canvas id="depthChart"></canvas></div>
+  </div>
+
+  <p class="ap-note">Note: propagation is simulated from spreading patterns of fake and genuine news, since a newly submitted article has no real sharing history yet.</p>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script>
+let timelineChart = null, depthChart = null;
+
+function esc(s) {
+  return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+async function runAnalysis() {
+  const input = document.getElementById("articleInput").value.trim();
+  const err = document.getElementById("ap-error");
+  const btn = document.getElementById("apBtn");
+  err.textContent = "";
+  if (!input) { err.textContent = "Please enter an article or link."; return; }
+
+  btn.disabled = true; btn.textContent = "Analyzing...";
+  try {
+    const res = await fetch("/api/article-propagation", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ input: input })
+    });
+    const data = await res.json();
+    if (!res.ok || data.error) { err.textContent = data.error || "Something went wrong"; return; }
+    render(data);
+  } catch (e) {
+    err.textContent = "Could not reach the server: " + e;
+  } finally {
+    btn.disabled = false; btn.textContent = "Analyze Propagation";
+  }
+}
+
+function render(data) {
+  const p = data.propagation || {};
+  console.log("Prediction response:", data);
+  console.log("Label received:", data.label);
+  const post = p.post || {};
+  document.getElementById("ap-result").style.display = "block";
+
+  const v = document.getElementById("ap-verdict");
+  v.textContent = (data.verdict || (data.label === "fake" ? "Likely Misleading" : "Likely Genuine"))
+                  + (data.confidence ? " (" + data.confidence + "%)" : "");
+  v.className = data.label === "fake" ? "ap-fake" : "ap-real";
+  document.getElementById("ap-title").textContent = data.title || "";
+
+  const items = [
+    ["Origin", post.origin], ["Shares", post.shares], ["Reach", post.reach],
+    ["Max Depth", post.max_depth], ["Duration (hrs)", post.duration_hours],
+    ["Time to Half Reach (hrs)", post.time_to_half_hours ?? post.time_to_half_reach ?? post.time_to_half]
+  ];
+  document.getElementById("ap-cards").innerHTML = items
+    .filter(i => i[1] !== undefined && i[1] !== null)
+    .map(i => `<div class="ap-card">${i[0]}<b>${esc(i[1])}</b></div>`).join("");
+
+  drawGraph(p.nodes || [], p.edges || []);
+  drawTimeline(p.timeline || []);
+  drawDepth(p.depth_counts || {});
+}
+
+function drawGraph(nodesIn, edgesIn) {
+  const svg = d3.select("#ap-graph");
+  svg.selectAll("*").remove();
+  const w = svg.node().clientWidth, h = svg.node().clientHeight;
+
+  const nodes = nodesIn.map(n => Object.assign({}, n));
+  const ids = new Set(nodes.map(n => n.id));
+  const nameOf = {};
+  const depthOf = {};
+  nodes.forEach(n => { nameOf[n.id] = n.name || ("User " + n.id); depthOf[n.id] = n.depth || 0; });
+
+  const links = edgesIn.map(e => Object.assign({}, e, {
+    source: e.source ?? e.from ?? e.src,
+    target: e.target ?? e.to ?? e.dst
+  })).filter(l => ids.has(l.source) && ids.has(l.target));
+
+  const maxDepth = Math.max(1, d3.max(nodes, n => n.depth) || 1);
+  const color = d3.scaleSequential(d3.interpolateTurbo).domain([0, maxDepth]);
+
+  // ---- legend ----
+  let legend = "";
+  for (let d = 0; d <= maxDepth; d++) {
+    const lbl = d === 0 ? "Original poster" : "Depth " + d;
+    legend += `<span style="display:inline-block;margin-right:14px;">
+      <span style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${color(d)};vertical-align:middle;"></span> ${lbl}</span>`;
+  }
+  document.getElementById("ap-legend").innerHTML = legend;
+
+  // ---- "who shared with whom" list ----
+  const timeOf = l => l.time ?? l.timestamp ?? l.hours ?? l.hour ?? null;
+  const sorted = links.slice().sort((a, b) => depthOf[a.target] - depthOf[b.target]);
+  document.getElementById("ap-paths").innerHTML = sorted.map(l => {
+    const t = timeOf(l);
+    return `<div style="padding:3px 0;border-bottom:1px solid #eee;">
+      <b>${nameOf[l.source]}</b> &rarr; <b>${nameOf[l.target]}</b>
+      <span style="color:#888;"> (depth ${depthOf[l.target]}${t !== null ? ", at " + t : ""})</span></div>`;
+  }).join("") || "No sharing data.";
+
+  // ---- arrow marker ----
+  svg.append("defs").append("marker")
+    .attr("id", "ap-arrow").attr("viewBox", "0 -5 10 10")
+    .attr("refX", 18).attr("refY", 0)
+    .attr("markerWidth", 6).attr("markerHeight", 6).attr("orient", "auto")
+    .append("path").attr("d", "M0,-5L10,0L0,5").attr("fill", "#888");
+
+  const sim = d3.forceSimulation(nodes)
+    .force("link", d3.forceLink(links).id(d => d.id).distance(60))
+    .force("charge", d3.forceManyBody().strength(-160))
+    .force("collide", d3.forceCollide(22))
+    .force("center", d3.forceCenter(w / 2, h / 2));
+
+  const link = svg.append("g").selectAll("line").data(links).join("line")
+    .attr("stroke", "#aaa").attr("stroke-width", 1.5)
+    .attr("marker-end", "url(#ap-arrow)");
+
+  const node = svg.append("g").selectAll("circle").data(nodes).join("circle")
+    .attr("r", d => d.depth === 0 ? 12 : 7)
+    .attr("fill", d => color(d.depth || 0))
+    .attr("stroke", "#fff").attr("stroke-width", 1.5)
+    .style("cursor", "pointer")
+    .call(d3.drag()
+      .on("start", (ev, d) => { if (!ev.active) sim.alphaTarget(0.3).restart(); d.fx = d.x; d.fy = d.y; })
+      .on("drag", (ev, d) => { d.fx = ev.x; d.fy = ev.y; })
+      .on("end", (ev, d) => { if (!ev.active) sim.alphaTarget(0); d.fx = null; d.fy = null; }));
+
+  const label = svg.append("g").selectAll("text").data(nodes).join("text")
+    .text(d => d.name || ("User " + d.id))
+    .attr("font-size", 10).attr("fill", "#333")
+    .attr("text-anchor", "middle").attr("dy", d => d.depth === 0 ? 26 : 19)
+    .style("pointer-events", "none");
+
+  // ---- hover: highlight connections + explain ----
+  const info = document.getElementById("ap-info");
+  const defaultInfo = info.textContent;
+  node.on("mouseover", (ev, d) => {
+    const connected = new Set([d.id]);
+    links.forEach(l => {
+      if (l.source.id === d.id) connected.add(l.target.id);
+      if (l.target.id === d.id) connected.add(l.source.id);
+    });
+    node.attr("opacity", n => connected.has(n.id) ? 1 : 0.15);
+    label.attr("opacity", n => connected.has(n.id) ? 1 : 0.15);
+    link.attr("opacity", l => (l.source.id === d.id || l.target.id === d.id) ? 1 : 0.1)
+        .attr("stroke", l => (l.source.id === d.id || l.target.id === d.id) ? "#2f6fed" : "#aaa");
+
+    const from = links.find(l => l.target.id === d.id);
+    const to = links.filter(l => l.source.id === d.id).map(l => l.target.name || ("User " + l.target.id));
+    let msg = `<b>${d.name || "User " + d.id}</b> (depth ${d.depth}). `;
+    msg += from ? `Received it from <b>${from.source.name || "User " + from.source.id}</b>. ` : "Original poster. ";
+    msg += to.length ? `Shared it with ${to.length}: ${to.join(", ")}.` : "Did not share it further.";
+    info.innerHTML = msg;
+  }).on("mouseout", () => {
+    node.attr("opacity", 1); label.attr("opacity", 1);
+    link.attr("opacity", 1).attr("stroke", "#aaa");
+    info.textContent = defaultInfo;
+  });
+
+  sim.on("tick", () => {
+    link.attr("x1", d => d.source.x).attr("y1", d => d.source.y)
+        .attr("x2", d => d.target.x).attr("y2", d => d.target.y);
+    node.attr("cx", d => d.x).attr("cy", d => d.y);
+    label.attr("x", d => d.x).attr("y", d => d.y);
+  });
+}
+
+function drawTimeline(timeline) {
+  if (timelineChart) timelineChart.destroy();
+  timelineChart = new Chart(document.getElementById("timelineChart"), {
+    type: "line",
+    data: {
+      labels: timeline.map((_, i) => i + 1),
+      datasets: [{ label: "Cumulative shares", data: timeline, borderColor: "#2f6fed", tension: 0.2 }]
+    },
+    options: { scales: { x: { title: { display: true, text: "Time step" } } } }
+  });
+}
+
+function drawDepth(depthCounts) {
+  if (depthChart) depthChart.destroy();
+  const keys = Object.keys(depthCounts);
+  depthChart = new Chart(document.getElementById("depthChart"), {
+    type: "bar",
+    data: {
+      labels: keys.map(k => "Depth " + k),
+      datasets: [{ label: "Number of users", data: keys.map(k => depthCounts[k]), backgroundColor: "#e67e22" }]
+    }
+  });
+}
+</script>
+{% endblock %}

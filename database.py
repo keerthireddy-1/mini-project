@@ -50,6 +50,38 @@ def init_db():
     if cols and "followers" not in cols:
         conn.executescript("DROP TABLE IF EXISTS shares; DROP TABLE IF EXISTS users;")
     conn.executescript(SCHEMA)
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS users (
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS contents (
+            id INTEGER PRIMARY KEY,
+            title TEXT NOT NULL,
+            label TEXT NOT NULL,          -- 'fake' or 'real'
+            origin_user INTEGER,
+            created_at TEXT
+        );
+        CREATE TABLE IF NOT EXISTS shares (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            source_user INTEGER NOT NULL,
+            target_user INTEGER NOT NULL,
+            content_id INTEGER,
+            shared_at TEXT,
+            depth INTEGER DEFAULT 1,
+            FOREIGN KEY (source_user) REFERENCES users(id),
+            FOREIGN KEY (target_user) REFERENCES users(id)
+        );
+        CREATE TABLE IF NOT EXISTS predictions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            text TEXT,
+            label TEXT,
+            confidence REAL,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        );
+        """
+    )
     conn.commit()
     conn.close()
 
@@ -90,5 +122,24 @@ def get_shares():
     rows = conn.execute(
         "SELECT source_user, target_user, content_id, hop, shared_at FROM shares"
     ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def get_contents():
+    conn = get_conn()
+    rows = conn.execute(
+        "SELECT id, title, label, origin_user, created_at FROM contents"
+    ).fetchall()
+    conn.close()
+    return rows
+
+def get_shares_detailed():
+    conn = get_conn()
+    rows = conn.execute("""
+        SELECT source_user, target_user, content_id, shared_at,
+               COALESCE(depth, hop, 1) AS depth
+        FROM shares
+    """).fetchall()
     conn.close()
     return [dict(r) for r in rows]

@@ -7,6 +7,8 @@ from flask import Flask, render_template, request, jsonify
 from database import init_db, save_prediction, count
 from neo4j_graph import get_dataset
 import analytics
+from propagation_analysis import analyze
+from article_propagation import create_article_cascade, analyze_post
 from text_utils import clean_text
 from verifier import analyse_input
 
@@ -76,10 +78,59 @@ def detect():
     return render_template("detect.html", active="detect", text=text, report=report, error=error)
 
 
+# ---------- Propagation analysis (dynamic: based on the article/link the user submits) ----------
+
 @app.route("/propagation")
 def propagation():
-    data, summary = propagation_summary()
-    return render_template("propagation.html", active="propagation", s=summary, source=data["source"])
+    return render_template(
+        "article_propagation.html",
+        active="propagation"
+    )
+@app.route("/article-propagation")
+def article_propagation_page():
+    return render_template("article_propagation.html", active="article-propagation")
+
+
+@app.route("/api/article-propagation", methods=["POST"])
+def api_article_propagation():
+    text = ((request.get_json() or {}).get("input", "")).strip()
+    if len(text) < 10:
+        return jsonify({"error": "Please paste a news link or a few sentences of text."}), 400
+    if model is None or vectorizer is None:
+        return jsonify({"error": "Model not trained yet. Run: python train_model.py"}), 400
+
+    report = analyse_input(text, predict)
+    if "error" in report:
+        return jsonify({"error": report["error"]}), 400
+
+    verdict = str(report.get("verdict", "")).lower()
+    label = "fake" if ("mislead" in verdict or "fake" in verdict) else "real"
+    title = report.get("title") or text[:80]
+
+    try:
+        cid = create_article_cascade(title, label)
+        result = analyze_post(cid)
+    except Exception as e:
+        return jsonify({"error": f"Propagation analysis failed: {e}"}), 500
+
+    return jsonify({
+        "title": title,
+        "label": label,
+        "verdict": report.get("verdict"),
+        "confidence": report.get("model_confidence"),
+        "propagation": result,
+    })
+
+
+# Teammate's original dataset-level page (sample data), kept for reference
+@app.route("/propagation-sample")
+def propagation_sample():
+    data = get_graph()
+    analysis = analyze()
+    return render_template("propagation.html", active="propagation",
+                           source=data["source"], top=data["top_spreaders"],
+                           total_users=len(data["nodes"]), total_edges=len(data["edges"]),
+                           analysis=analysis)
 
 
 @app.route("/dataset")
@@ -113,6 +164,11 @@ def api_graph():
 def api_analytics():
     data, summary = propagation_summary()
     return jsonify(summary or {})
+
+
+@app.route("/api/propagation")
+def api_propagation():
+    return jsonify(analyze())
 
 
 if __name__ == "__main__":

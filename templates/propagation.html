@@ -30,7 +30,120 @@
   </section>
 </div>
 
+<!-- ===== Propagation analysis: fake vs real ===== -->
+{% set fake = analysis.summary.get('fake') %}
+{% set real = analysis.summary.get('real') %}
+
+{% if fake and real %}
+<div class="cards">
+  <div class="card blue">
+    <h3>Reach (fake vs real)</h3>
+    <p class="big">
+      {% if real.avg_reach > 0 %}{{ (fake.avg_reach / real.avg_reach) | round(1) }}x{% else %}-{% endif %}
+    </p>
+    <p><small>wider audience for fake posts</small></p>
+  </div>
+  <div class="card green">
+    <h3>Speed (fake vs real)</h3>
+    <p class="big">
+      {% if fake.avg_time_to_half_hours > 0 %}{{ (real.avg_time_to_half_hours / fake.avg_time_to_half_hours) | round(1) }}x{% else %}-{% endif %}
+    </p>
+    <p><small>faster to reach half of all shares</small></p>
+  </div>
+  <div class="card purple">
+    <h3>Posts analysed</h3>
+    <p class="big">{{ analysis.posts | length }}</p>
+    <p><small>{{ fake.posts }} fake, {{ real.posts }} real</small></p>
+  </div>
+</div>
+
+<div class="grid2">
+  <section class="panel">
+    <h2>Fake vs Real: Propagation Comparison</h2>
+    <table>
+      <tr><th>Metric</th><th>Fake</th><th>Real</th></tr>
+      <tr><td>Average reach (users)</td><td>{{ fake.avg_reach }}</td><td>{{ real.avg_reach }}</td></tr>
+      <tr><td>Average shares</td><td>{{ fake.avg_shares }}</td><td>{{ real.avg_shares }}</td></tr>
+      <tr><td>Average chain depth</td><td>{{ fake.avg_depth }}</td><td>{{ real.avg_depth }}</td></tr>
+      <tr><td>Hours to reach half the shares</td><td>{{ fake.avg_time_to_half_hours }}</td><td>{{ real.avg_time_to_half_hours }}</td></tr>
+    </table>
+    <p><small>Based on simulated sharing data. The pipeline works the same way on real sharing data.</small></p>
+  </section>
+
+  <section class="panel">
+    <h2>Cascade Timeline (first 24 hours)</h2>
+    <canvas id="timelineChart" height="220"></canvas>
+    <p><small>Average cumulative shares per post, hour by hour.</small></p>
+  </section>
+</div>
+
+<div class="grid2">
+  <section class="panel">
+    <h2>Top Spreaders of Fake Posts</h2>
+    <table>
+      <tr><th>User</th><th>Shares</th></tr>
+      {% for u in analysis.top_spreaders.get('fake', []) %}
+      <tr><td>{{ u.name }}</td><td>{{ u.shares }}</td></tr>
+      {% endfor %}
+    </table>
+  </section>
+
+  <section class="panel">
+    <h2>Top Spreaders of Real Posts</h2>
+    <table>
+      <tr><th>User</th><th>Shares</th></tr>
+      {% for u in analysis.top_spreaders.get('real', []) %}
+      <tr><td>{{ u.name }}</td><td>{{ u.shares }}</td></tr>
+      {% endfor %}
+    </table>
+  </section>
+</div>
+
+<section class="panel">
+  <h2>Widest-Reaching Posts</h2>
+  <table>
+    <tr><th>Post</th><th>Type</th><th>Started by</th><th>Reach</th><th>Max depth</th><th>Hours to half</th></tr>
+    {% for p in (analysis.posts | sort(attribute='reach', reverse=true))[:10] %}
+    <tr>
+      <td>{{ p.title }}</td>
+      <td>{{ p.label | capitalize }}</td>
+      <td>{{ p.origin }}</td>
+      <td>{{ p.reach }}</td>
+      <td>{{ p.max_depth }}</td>
+      <td>{{ p.time_to_half_hours }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+</section>
+{% endif %}
+
 <script src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <script src="{{ url_for('static', filename='graph.js') }}"></script>
 <script>drawGraph("graph");</script>
+
+{% if fake and real %}
+<script>
+  const timeline = {{ analysis.timeline | tojson }};
+  const labels = Array.from({ length: 25 }, (_, i) => i + "h");
+  new Chart(document.getElementById("timelineChart"), {
+    type: "line",
+    data: {
+      labels: labels,
+      datasets: [
+        { label: "Fake posts", data: timeline.fake, borderColor: "#e5484d", backgroundColor: "#e5484d", tension: 0.3, pointRadius: 2 },
+        { label: "Real posts", data: timeline.real, borderColor: "#3b82f6", backgroundColor: "#3b82f6", tension: 0.3, pointRadius: 2 }
+      ]
+    },
+    options: {
+      responsive: true,
+      plugins: { legend: { position: "bottom" } },
+      scales: {
+        x: { title: { display: true, text: "Hours since post created" } },
+        y: { title: { display: true, text: "Avg cumulative shares" }, beginAtZero: true }
+      }
+    }
+  });
+</script>
+{% endif %}
 {% endblock %}
