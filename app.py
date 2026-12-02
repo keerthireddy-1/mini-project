@@ -5,7 +5,8 @@ import joblib
 from flask import Flask, render_template, request, jsonify
 
 from database import init_db, save_prediction, count
-from neo4j_graph import get_graph
+from neo4j_graph import get_dataset
+import analytics
 from text_utils import clean_text
 from verifier import analyse_input
 
@@ -36,13 +37,22 @@ def predict(text):
     return {"misleading": score > 0, "score": score, "confidence": confidence}
 
 
+def propagation_summary():
+    data = get_dataset()
+    if not data["users"]:
+        return data, None
+    return data, analytics.summary(data)
+
+
 @app.route("/")
 def index():
     metrics = load_metrics()
     stats = {
         "records": metrics["records"] if metrics else 0,
+        "accuracy": metrics["accuracy"] if metrics else None,
         "predictions": count("predictions"),
         "users": count("users"),
+        "posts": count("posts"),
     }
     return render_template("index.html", active="dashboard", stats=stats)
 
@@ -68,10 +78,8 @@ def detect():
 
 @app.route("/propagation")
 def propagation():
-    data = get_graph()
-    return render_template("propagation.html", active="propagation",
-                           source=data["source"], top=data["top_spreaders"],
-                           total_users=len(data["nodes"]), total_edges=len(data["edges"]))
+    data, summary = propagation_summary()
+    return render_template("propagation.html", active="propagation", s=summary, source=data["source"])
 
 
 @app.route("/dataset")
@@ -86,7 +94,25 @@ def about():
 
 @app.route("/api/graph")
 def api_graph():
-    return jsonify(get_graph())
+    data = get_dataset()
+    if not data["users"]:
+        return jsonify({"mode": "overview", "nodes": [], "edges": [], "total_edges": 0, "shown_edges": 0})
+    post = request.args.get("post", type=int)
+    result = analytics.network(
+        data,
+        post_id=post,
+        label=request.args.get("label", "all"),
+        min_weight=request.args.get("min_weight", 1, type=int),
+        max_edges=request.args.get("max_edges", 260, type=int),
+    )
+    result["source"] = data["source"]
+    return jsonify(result)
+
+
+@app.route("/api/analytics")
+def api_analytics():
+    data, summary = propagation_summary()
+    return jsonify(summary or {})
 
 
 if __name__ == "__main__":

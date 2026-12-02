@@ -12,8 +12,6 @@ __pycache__/
 .env
 .env.*
 
-#datasets files(keep them locally)
-data/*.csv
 
 #model files
 models/*.pkl
