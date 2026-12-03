@@ -56,17 +56,21 @@ def analyze_post(cid):
     ).fetchall()
     conn.close()
 
+    if content is None:
+        return None
+
     start = datetime.fromisoformat(content["created_at"])
     node_depth = {content["origin_user"]: 0}
     edges, depth_counts = [], defaultdict(int)
-    timeline = [0] * 25
+    timeline = [0] * 25  # buckets for hours 0..24
 
     for s in shares:
         node_depth[s["target_user"]] = s["depth"]
         depth_counts[s["depth"]] += 1
         edges.append({"from": s["source_user"], "to": s["target_user"], "depth": s["depth"]})
         hours = (datetime.fromisoformat(s["shared_at"]) - start).total_seconds() / 3600
-        timeline[min(int(hours), 24)] += 1
+        bucket = max(0, min(int(hours), 24))  # clamp to 0..24 so it can never go out of range
+        timeline[bucket] += 1
 
     running, cumulative = 0, []
     for v in timeline:
