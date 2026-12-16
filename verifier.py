@@ -1,5 +1,5 @@
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from urllib.parse import urlparse, quote_plus, unquote
 
 import requests
@@ -13,6 +13,10 @@ HEADERS = {
         "AppleWebKit/537.36 Chrome/124.0 Safari/537.36"
     )
 }
+
+# ---------------------------------------------------------------
+# SOURCE LISTS
+# ---------------------------------------------------------------
 
 TRUSTED = {
     "thehindu.com": "The Hindu",
@@ -32,7 +36,15 @@ TRUSTED = {
     "scroll.in": "Scroll",
     "thewire.in": "The Wire",
     "firstpost.com": "Firstpost",
+    "businesstoday.in": "Business Today",
+    "prajavani.net": "Prajavani",
+    "vijaykarnataka.com": "Vijay Karnataka",
+    "udayavani.com": "Udayavani",
+    "bhaskar.com": "Dainik Bhaskar",
+    "amarujala.com": "Amar Ujala",
+    "jagran.com": "Dainik Jagran",
     "pib.gov.in": "PIB",
+    "rbi.org.in": "Reserve Bank of India",
     "ptinews.com": "PTI",
     "aninews.in": "ANI",
     "imd.gov.in": "India Meteorological Department",
@@ -50,6 +62,9 @@ FACT_CHECKERS = {
     "newschecker.in": "Newschecker",
     "vishvasnews.com": "Vishvas News",
     "factchecker.in": "FactChecker.in",
+    "factcrescendo.com": "Fact Crescendo",
+    "newsmeter.in": "NewsMeter",
+    "logicallyfacts.com": "Logically Facts",
 }
 
 INDIAN_DOMAINS = {
@@ -60,75 +75,115 @@ INDIAN_DOMAINS = {
     "livemint.com", "business-standard.com",
     "economictimes.indiatimes.com",
     "thehindubusinessline.com", "theprint.in",
-    "scroll.in", "thewire.in", "firstpost.in",
-    "pib.gov.in", "ptinews.com", "aninews.in",
+    "scroll.in", "thewire.in", "firstpost.com",
+    "businesstoday.in", "prajavani.net", "vijaykarnataka.com",
+    "udayavani.com", "bhaskar.com", "amarujala.com", "jagran.com",
+    "pib.gov.in", "rbi.org.in", "ptinews.com", "aninews.in",
 }
 
-IMD_DOMAINS = {
-    "imd.gov.in",
-    "mausam.imd.gov.in",
-}
+IMD_DOMAINS = {"imd.gov.in", "mausam.imd.gov.in"}
 
 STOP_WORDS = set("""
 the and for that this with from have has had was were are will would
 could should into over after before about their they them his her its
 our your you not but all any can out new says said say amid more than
 been also who what when where which while per via published article
-today india latest news report according across into from
+today india latest news report according across
 """.split())
 
+QUERY_STOP = {
+    "the", "is", "are", "was", "were", "has", "have", "had", "and", "or",
+    "of", "to", "in", "on", "for", "from", "by", "with", "a", "an", "all",
+    "this", "that", "will", "would", "can", "could", "should", "it", "its",
+    "as", "at", "be", "been", "being", "said", "new", "today", "people",
+    "their", "they", "them", "he", "she", "we", "you", "not", "able",
+    "announced", "issued", "according", "must", "government", "india",
+    "indian", "after", "over", "also", "but", "which", "who", "what",
+    "when", "where", "there", "these", "those", "than", "then", "into",
+}
+
 CURRENT_PHRASES = [
-    "today", "right now", "currently", "at present",
-    "tomorrow", "tonight", "breaking news", "just announced",
-    "this morning", "this evening", "latest update",
-    "live update", "happening now",
+    "today", "right now", "currently", "at present", "tomorrow",
+    "tonight", "breaking news", "just announced", "this morning",
+    "this evening", "latest update", "live update", "happening now",
 ]
 
 WEATHER_TERMS = [
-    "cyclone", "storm", "heavy rain", "rainfall", "flood",
-    "heatwave", "heat wave", "weather warning", "imd alert",
-    "red alert", "orange alert", "yellow alert",
-    "thunderstorm", "landfall",
+    "cyclone", "storm", "heavy rain", "rainfall", "flood", "heatwave",
+    "heat wave", "weather warning", "imd alert", "red alert",
+    "orange alert", "yellow alert", "thunderstorm", "landfall",
 ]
 
 FALSE_HEADLINE_TERMS = [
-    "false claim", "claim is false", "fake claim",
-    "fake news", "false information", "false rumour",
-    "false rumor", "misleading claim", "fabricated claim",
-    "hoax", "debunked", "proven false",
+    "false claim", "claim is false", "fake claim", "fake news",
+    "false information", "false rumour", "false rumor",
+    "misleading claim", "fabricated claim", "hoax", "debunked",
+    "proven false", "fact check", "fact-check", "not true",
+    "no, ", "viral message", "viral post",
+    # Kannada
+    "ಸುಳ್ಳು", "ನಕಲಿ", "ಸತ್ಯಾಸತ್ಯತೆ",
+    # Hindi
+    "फर्जी", "झूठ", "अफवाह", "भ्रामक", "फेक",
 ]
+
+# Words that make a headline a fact-check, but not by themselves "false".
+# (kept out of FALSE_HEADLINE_TERMS on purpose)
+
+HOAX_RULES = [
+    (r"\b(from today|starting today|with immediate effect|"
+     r"effective immediately|immediately|urgent)\b",
+     "Urgent timing language ('from today', 'immediately')"),
+    (r"\ball (the )?(people|citizens|banks|accounts|customers)\b|\beveryone\b",
+     "Sweeping claim about everyone or all banks"),
+    (r"\b(permanently|forever|for good)\b",
+     "Extreme permanence ('permanently')"),
+    (r"\b(closed|blocked|banned|frozen|cancelled|suspended|seized)\b",
+     "Drastic penalty or restriction"),
+    (r"\b(must|mandatory|compulsory|compulsorily)\b",
+     "Forceful compliance wording"),
+    (r"\b(forward|share (this|it)|share with (everyone|all))\b",
+     "Asks readers to forward or share"),
+    (r"\b(free (of cost)?|100% (free|true|guaranteed)|guaranteed)\b",
+     "Too-good-to-be-true wording"),
+]
+
+AUTHORITY = (
+    r"\b(rbi|reserve bank|government|ministry|supreme court|sebi|"
+    r"prime minister|finance minister|uidai|election commission)\b"
+)
+
+SOURCE_CUES = (
+    r"\b(according to|press release|circular|notification|"
+    r"notified|gazette|pib|said in a statement)\b|https?://"
+)
 
 ATTRIBUTION_PATTERNS = [
     r"\baccording to\b",
-
-    r"\b(?:officials|police|researchers|experts|scientists|"
-    r"ministry|government|authorities|faculty members|"
-    r"industry experts|the report|the study)\s+"
-    r"(?:have\s+|has\s+|had\s+)?"
-    r"(?:said|say|stated|state|announced|confirm|confirmed|"
-    r"reported|report|revealed|found|emphasised|emphasized)\b",
-
+    r"\b(?:officials|police|researchers|experts|scientists|ministry|"
+    r"government|authorities|spokesperson|governor|minister|the report|"
+    r"the study)\s+(?:have\s+|has\s+|had\s+)?"
+    r"(?:said|say|stated|state|announced|confirm|confirmed|reported|"
+    r"report|revealed|found|emphasised|emphasized)\b",
     r"\b(?:said|stated|announced|confirmed|reported)\s+"
-    r"(?:the|a|an)\s+(?:official|spokesperson|minister|researcher)\b",
-
-    r"\b(?:the|a)\s+(?:official|government|ministry|company|"
-    r"university|institution)\s+(?:announced|confirmed|stated)\b",
+    r"(?:the|a|an)?\s*(?:official|spokesperson|minister|governor|researcher)\b",
+    r"\b(?:announced|said|stated)\s+after\s+the\b",
 ]
 
 DATE_PATTERNS = [
     r"(?:published(?:\s+on)?|date|posted|updated)\s*[:\-]?\s*"
     r"(\d{1,2}\s+[A-Za-z]+\s+\d{4})",
-
     r"(?:published(?:\s+on)?|date|posted|updated)\s*[:\-]?\s*"
     r"([A-Za-z]+\s+\d{1,2},?\s+\d{4})",
-
     r"(?:published(?:\s+on)?|date|posted|updated)\s*[:\-]?\s*"
     r"(\d{1,2}[/-]\d{1,2}[/-]\d{4})",
-
     r"(?:published(?:\s+on)?|date|posted|updated)\s*[:\-]?\s*"
     r"(\d{4}-\d{2}-\d{2})",
 ]
 
+
+# ---------------------------------------------------------------
+# SMALL HELPERS
+# ---------------------------------------------------------------
 
 def domain_of(url):
     host = urlparse(url).netloc.lower()
@@ -155,10 +210,122 @@ def is_indian_domain(domain):
 
 def words(value):
     return {
-        word for word in re.findall(r"[a-z0-9]+", str(value).lower())
-        if len(word) > 2 and word not in STOP_WORDS
+        word for word in re.findall(
+            r"[\w\u0900-\u097F\u0C80-\u0CFF]+",
+            str(value).lower(),
+            flags=re.UNICODE,
+        )
+        if len(word) > 1 and word not in STOP_WORDS
     }
 
+
+def fmt(value):
+    if not value:
+        return "Date unknown"
+    return value.strftime("%d %b %Y, %H:%M IST")
+
+
+# ---------------------------------------------------------------
+# LANGUAGE DETECTION + TRANSLATION
+# ---------------------------------------------------------------
+
+def detect_lang(text):
+    kn = hi = other = latin = 0
+
+    for ch in text:
+        if "\u0C80" <= ch <= "\u0CFF":
+            kn += 1
+        elif "\u0900" <= ch <= "\u097F":
+            hi += 1
+        elif ch.isascii():
+            if ch.isalpha():
+                latin += 1
+        elif ch.isalpha():
+            other += 1
+
+    total = kn + hi + other + latin
+
+    if total == 0:
+        return "en"
+    if kn / total > 0.2:
+        return "kn"
+    if hi / total > 0.2:
+        return "hi"
+    if other / total > 0.2:
+        return "auto"
+
+    return "en"
+
+
+def split_chunks(text, size=700, max_chunks=4):
+    parts = re.split(r"(?<=[.!?\u0964])\s+", text)
+
+    chunks = []
+    current = ""
+
+    for part in parts:
+        if current and len(current) + len(part) + 1 > size:
+            chunks.append(current)
+            current = part
+        else:
+            current = (current + " " + part).strip()
+
+    if current:
+        chunks.append(current)
+
+    final = []
+
+    for chunk in chunks:
+        while len(chunk) > size:
+            final.append(chunk[:size])
+            chunk = chunk[size:]
+        final.append(chunk)
+
+    return final[:max_chunks]
+
+
+def translate_to_english(text, lang):
+    """Returns (english_text, ok)."""
+
+    if not text or not text.strip():
+        return "", True
+
+    url = "https://translate.googleapis.com/translate_a/single"
+    out = []
+
+    try:
+        for chunk in split_chunks(text):
+            params = {"client": "gtx", "sl": lang, "tl": "en", "dt": "t"}
+
+            try:
+                response = requests.post(
+                    url, params=params, data={"q": chunk},
+                    headers=HEADERS, timeout=15,
+                )
+                response.raise_for_status()
+            except requests.RequestException:
+                params["q"] = chunk
+                response = requests.get(
+                    url, params=params, headers=HEADERS, timeout=15,
+                )
+                response.raise_for_status()
+
+            data = response.json()
+
+            out.append(" ".join(
+                part[0] for part in data[0] if part and part[0]
+            ))
+
+    except Exception as exc:
+        print("Translation failed:", exc)
+        return "", False
+
+    return " ".join(out).strip(), True
+
+
+# ---------------------------------------------------------------
+# DATES
+# ---------------------------------------------------------------
 
 def parse_article_date(value):
     if not value:
@@ -175,15 +342,8 @@ def parse_article_date(value):
         pass
 
     formats = [
-        "%Y-%m-%d",
-        "%Y-%m-%d %H:%M:%S",
-        "%d %b %Y",
-        "%d %B %Y",
-        "%B %d, %Y",
-        "%B %d %Y",
-        "%d-%m-%Y",
-        "%d/%m/%Y",
-        "%m/%d/%Y",
+        "%Y-%m-%d", "%Y-%m-%d %H:%M:%S", "%d %b %Y", "%d %B %Y",
+        "%B %d, %Y", "%B %d %Y", "%d-%m-%Y", "%d/%m/%Y", "%m/%d/%Y",
     ]
 
     for date_format in formats:
@@ -240,11 +400,7 @@ def check_article_age(date_string):
 
 
 def detect_outdated_claim(text, date_info):
-    phrases = [
-        phrase for phrase in CURRENT_PHRASES
-        if phrase in text.lower()
-    ]
-
+    phrases = [p for p in CURRENT_PHRASES if p in text.lower()]
     age = date_info.get("age_days")
 
     if age is not None and age > 7 and phrases:
@@ -271,15 +427,12 @@ def detect_outdated_claim(text, date_info):
     }
 
 
+# ---------------------------------------------------------------
+# TEXT EXTRACTION / QUERIES
+# ---------------------------------------------------------------
+
 def extract_headline(text):
-    """
-    Treat the first non-empty line as a headline when it looks like one.
-    """
-    lines = [
-        line.strip()
-        for line in text.splitlines()
-        if line.strip()
-    ]
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
 
     if not lines:
         return ""
@@ -302,56 +455,89 @@ def remove_date_metadata(text):
     cleaned = text or ""
 
     for pattern in DATE_PATTERNS:
-        cleaned = re.sub(
-            pattern,
-            " ",
-            cleaned,
-            flags=re.IGNORECASE,
-        )
+        cleaned = re.sub(pattern, " ", cleaned, flags=re.IGNORECASE)
 
     cleaned = re.sub(
         r"\b(published|publication date|updated|posted)\b\s*[:\-]?",
-        " ",
-        cleaned,
-        flags=re.IGNORECASE,
+        " ", cleaned, flags=re.IGNORECASE,
     )
 
     return re.sub(r"\s+", " ", cleaned).strip()
 
 
-def make_query(title, text):
-    """
-    Search with the headline only.
-    Do not use the full article body as the query.
-    """
+def native_query(title, text):
+    """Query in the original script (used for Kannada / Hindi news)."""
+
     base = title or extract_headline(text)
 
     if not base:
-        cleaned = remove_date_metadata(text)
-        sentences = re.split(r"(?<=[.!?])\s+", cleaned)
+        sentences = re.split(r"(?<=[.!?\u0964])\s+", text)
         base = " ".join(sentences[:1])
 
-    base = re.sub(r"[^\w\s'-]", " ", base)
+    base = re.sub(
+        r"[^\w\s\u0900-\u097F\u0C80-\u0CFF'-]", " ", base,
+        flags=re.UNICODE,
+    )
+
     return " ".join(base.split()[:14])
 
 
+def keywords(text, limit=12):
+    out = []
+
+    for word in re.findall(r"[A-Za-z0-9]+", str(text).lower()):
+        if word in QUERY_STOP or word in out:
+            continue
+
+        if len(word) < 2 and not word.isdigit():
+            continue
+
+        out.append(word)
+
+        if len(out) >= limit:
+            break
+
+    return out
+
+
+def entity_keywords(text, limit=10):
+    out = []
+
+    for word in re.findall(
+        r"\b[A-Z][A-Za-z]{2,}\b|\b\d[\d,.]*%?", str(text)[:800]
+    ):
+        word = word.lower().strip(".,")
+
+        if not word or word in QUERY_STOP or word in out:
+            continue
+
+        out.append(word)
+
+        if len(out) >= limit:
+            break
+
+    return out
+
+
+def first_sentences(text, count=2):
+    sentences = re.split(r"(?<=[.!?])\s+", str(text).strip())
+    return " ".join(sentences[:count])
+
+
+# ---------------------------------------------------------------
+# FETCH + SEARCH
+# ---------------------------------------------------------------
+
 def fetch_article(url):
     try:
-        response = requests.get(
-            url,
-            headers=HEADERS,
-            timeout=20,
-        )
+        response = requests.get(url, headers=HEADERS, timeout=20)
         response.raise_for_status()
 
     except requests.RequestException as exc:
-        return None, (
-            f"Could not open article: {exc.__class__.__name__}"
-        )
+        return None, f"Could not open article: {exc.__class__.__name__}"
 
     content = trafilatura.extract(
-        response.text,
-        include_comments=False,
+        response.text, include_comments=False,
     ) or ""
 
     metadata = trafilatura.extract_metadata(response.text)
@@ -373,22 +559,21 @@ def fetch_article(url):
     }, None
 
 
-def search_news(query, limit=30):
+def search_news(query, lang="en", limit=30, qref=None):
     if not query or len(query.strip()) < 3:
         return None
+
+    if lang not in ("en", "hi", "kn"):
+        lang = "en"
 
     url = (
         "https://news.google.com/rss/search?q="
         + quote_plus(query)
-        + "&hl=en-IN&gl=IN&ceid=IN:en"
+        + f"&hl={lang}&gl=IN&ceid=IN:{lang}"
     )
 
     try:
-        response = requests.get(
-            url,
-            headers=HEADERS,
-            timeout=20,
-        )
+        response = requests.get(url, headers=HEADERS, timeout=20)
         response.raise_for_status()
 
     except requests.RequestException:
@@ -414,8 +599,7 @@ def search_news(query, limit=30):
         if entry.get("published_parsed"):
             try:
                 published = datetime(
-                    *entry.published_parsed[:6],
-                    tzinfo=timezone.utc,
+                    *entry.published_parsed[:6], tzinfo=timezone.utc,
                 ).astimezone().replace(tzinfo=None)
             except (TypeError, ValueError):
                 pass
@@ -429,64 +613,46 @@ def search_news(query, limit=30):
             "domain": domain,
             "published": published,
             "is_indian": is_indian_domain(domain),
+            "qref": qref or query,
         })
 
     return results
 
 
-def relevance_score(query, article_title):
-    query_words = words(query)
-    title_words = words(article_title)
-
-    if not query_words or not title_words:
-        return 0.0
-
-    common = query_words & title_words
-
-    coverage = len(common) / len(query_words)
-    union = query_words | title_words
-    jaccard = len(common) / len(union)
-
-    return (coverage * 0.75) + (jaccard * 0.25)
-
-
 def classify_relevance(query, article_title):
-    """
-    Three levels:
-    direct: strong headline overlap
-    related: some topical overlap
-    none: insufficient overlap
-    """
-    query_words = words(query)
-    title_words = words(article_title)
+    stop_words = {
+        "the", "is", "are", "was", "were", "has", "have", "had", "and",
+        "or", "of", "to", "in", "on", "for", "from", "by", "with", "a",
+        "an", "all", "this", "that", "will", "would", "can", "could",
+        "should", "it", "its", "as", "at", "be", "been", "being",
+        "said", "new", "today", "india", "indian",
+    }
+
+    query_words = words(query) - stop_words
+    title_words = words(article_title) - stop_words
 
     if not query_words or not title_words:
         return "none", 0.0
 
     common = query_words & title_words
-    score = relevance_score(query, article_title)
-    coverage = len(common) / len(query_words)
 
-    if (
-        len(common) >= 3
-        and score >= 0.48
-        and coverage >= 0.55
-    ):
+    title_coverage = len(common) / len(title_words)
+    query_coverage = len(common) / len(query_words)
+
+    score = title_coverage * 0.65 + query_coverage * 0.35
+
+    if len(common) >= 3 and title_coverage >= 0.35:
         return "direct", score
 
-    if (
-        len(common) >= 2
-        and score >= 0.20
-    ):
+    if len(common) >= 2 and title_coverage >= 0.20:
         return "related", score
 
     return "none", score
 
 
-def relevant_match(query, article_title):
-    match_type, _ = classify_relevance(query, article_title)
-    return match_type == "direct"
-
+# ---------------------------------------------------------------
+# SIGNALS
+# ---------------------------------------------------------------
 
 def style_signals(text):
     hits = []
@@ -501,8 +667,7 @@ def style_signals(text):
     if len(tokens) >= 8 and len(capital_words) / len(tokens) > 0.15:
         hits.append((
             "Excessive capital letters",
-            "A large part of the text uses capital letters. "
-            "This is a warning signal, not proof of false information.",
+            "A large part of the text is in capital letters.",
         ))
 
     if text.count("!") >= 3:
@@ -512,15 +677,9 @@ def style_signals(text):
         ))
 
     clickbait = [
-        "you won't believe",
-        "share this",
-        "before it gets deleted",
-        "they don't want you to know",
-        "forward this message",
-        "must share",
-        "100% true",
-        "miracle cure",
-        "insiders reveal",
+        "you won't believe", "share this", "before it gets deleted",
+        "they don't want you to know", "forward this message",
+        "must share", "100% true", "miracle cure", "insiders reveal",
         "urgent message",
     ]
 
@@ -537,22 +696,25 @@ def style_signals(text):
     return hits
 
 
+def hoax_red_flags(text):
+    t = str(text).lower()
+
+    flags = [msg for pattern, msg in HOAX_RULES if re.search(pattern, t)]
+
+    if re.search(AUTHORITY, t) and not re.search(SOURCE_CUES, t):
+        flags.append("Names an authority but cites no notification or link")
+
+    return flags
+
+
 def has_attribution(text):
     lower = text.lower()
-
-    return any(
-        re.search(pattern, lower)
-        for pattern in ATTRIBUTION_PATTERNS
-    )
+    return any(re.search(p, lower) for p in ATTRIBUTION_PATTERNS)
 
 
 def is_false_factcheck_headline(title):
     lower = title.lower()
-
-    return any(
-        phrase in lower
-        for phrase in FALSE_HEADLINE_TERMS
-    )
+    return any(phrase in lower for phrase in FALSE_HEADLINE_TERMS)
 
 
 def is_weather_claim(text):
@@ -571,23 +733,14 @@ def get_model_prediction(predict_fn, content):
             }
 
         if isinstance(result, str):
-            misleading = result.lower() in {
-                "fake", "misleading", "false"
-            }
+            misleading = result.lower() in {"fake", "misleading", "false"}
         else:
             misleading = bool(result)
 
-        return {
-            "misleading": misleading,
-            "confidence": 0,
-        }
+        return {"misleading": misleading, "confidence": 0}
 
     except Exception as exc:
-        return {
-            "misleading": False,
-            "confidence": 0,
-            "error": str(exc),
-        }
+        return {"misleading": False, "confidence": 0, "error": str(exc)}
 
 
 def clean_article_list(article_list):
@@ -603,19 +756,14 @@ def clean_article_list(article_list):
     ]
 
 
-def fmt(value):
-    if not value:
-        return "Date unknown"
-
-    return value.strftime("%d %b %Y, %H:%M IST")
-
+# ---------------------------------------------------------------
+# MAIN
+# ---------------------------------------------------------------
 
 def analyse_input(raw, predict_fn):
     raw = raw.strip()
 
-    is_link = bool(
-        re.match(r"^https?://\S+$", raw)
-    )
+    is_link = bool(re.match(r"^https?://\S+$", raw))
 
     title = ""
     text = ""
@@ -624,7 +772,7 @@ def analyse_input(raw, predict_fn):
     notes = []
     article_fetched = False
 
-    # ---------------- INPUT EXTRACTION ----------------
+    # ---------- 1. INPUT EXTRACTION ----------
 
     if is_link:
         domain = domain_of(raw)
@@ -633,26 +781,18 @@ def analyse_input(raw, predict_fn):
 
         if article:
             article_fetched = True
-
             title = article["title"]
             text = article["text"]
-            date = article["date"]
-
-            if not date:
-                date = extract_date_from_text(text)
+            date = article["date"] or extract_date_from_text(text)
 
         else:
-            title = unquote(
-                urlparse(raw).path.split("/")[-1]
-            )
+            title = unquote(urlparse(raw).path.split("/")[-1])
             title = re.sub(r"[-_]+", " ", title)
             title = re.sub(r"\.(html|htm)$", "", title)
 
             if len(title.split()) < 3:
                 return {
-                    "error": (
-                        f"{error}. Please paste the article text instead."
-                    )
+                    "error": f"{error}. Please paste the article text instead."
                 }
 
             text = title
@@ -660,429 +800,408 @@ def analyse_input(raw, predict_fn):
 
     else:
         text = raw
-
-        # Extract headline before removing publication metadata.
         title = extract_headline(text)
-
         date = extract_date_from_text(text)
 
-    # Remove publication-date labels from article body.
-    clean_text = remove_date_metadata(text)
+    body = remove_date_metadata(text)
 
-    content = " ".join(
-        part for part in [title, clean_text] if part
-    ).strip()
+    content = " ".join(part for part in [title, body] if part).strip()
 
     if len(content) < 15:
         return {
-            "error": (
-                "Please provide a news article link or a longer article text."
-            )
+            "error": "Please provide a news article link or a longer article text."
         }
 
-    # ---------------- DATE VERIFICATION ----------------
+    # ---------- 2. LANGUAGE + TRANSLATION ----------
+
+    lang = detect_lang(content)
+
+    english_text = content
+    english_title = title
+    translation_ok = True
+
+    if lang != "en":
+        english_text, translation_ok = translate_to_english(content, lang)
+
+        if title:
+            english_title, _ = translate_to_english(title, lang)
+
+        if not translation_ok or not english_text:
+            notes.append(
+                "Translation to English failed, so checks are limited."
+            )
+            english_text = ""
+            english_title = ""
+        else:
+            print("Translation successful (" + lang + " -> en)")
+
+    # ---------- 3. DATE ----------
 
     date_info = check_article_age(date)
+    outdated_info = detect_outdated_claim(english_text or content, date_info)
 
-    outdated_info = detect_outdated_claim(
-        content,
-        date_info,
-    )
+    # ---------- 4. MACHINE LEARNING ----------
 
-    # ---------------- MACHINE LEARNING ----------------
+    if lang == "hi":
+        ml_input = content
+    elif english_text:
+        ml_input = english_text
+    else:
+        ml_input = content
 
-    pred = get_model_prediction(
-        predict_fn,
-        content,
-    )
+    pred = get_model_prediction(predict_fn, ml_input)
 
-    # ---------------- SEARCH QUERY ----------------
+    # ---------- 5. SEARCH QUERIES ----------
 
-    query = make_query(title, clean_text)
+    base_en = english_title or first_sentences(english_text, 2)
 
-    # ---------------- NEWS SEARCH ----------------
+    main_words = keywords(base_en, 12)
 
-    r1 = search_news(query)
-    r2 = search_news(query + " India")
-    r3 = search_news(query + " fact check")
+    if len(main_words) < 3:
+        main_words = keywords(first_sentences(english_text, 3), 12)
 
-    r4 = search_news(
-        query
-        + " (site:boomlive.in OR site:altnews.in "
-        "OR site:factly.in OR site:newschecker.in "
-        "OR site:vishvasnews.com)"
-    )
+    q_main = " ".join(main_words)
+    q_entities = " ".join(entity_keywords(english_text))
+    q_native = native_query(title, body) if lang in ("kn", "hi") else ""
 
-    weather_search = is_weather_claim(content)
-    r5 = None
+    print("FINAL SEARCH QUERY:", q_main)
 
-    if weather_search:
-        r5 = search_news(
-            query
-            + " (site:imd.gov.in OR site:mausam.imd.gov.in)"
-        )
+    weather_search = is_weather_claim(english_text or content)
 
-    result_lists = [r1, r2, r3, r4, r5]
+    searches = []
+
+    if q_main:
+        searches.append(search_news(q_main, "en", qref=q_main))
+        searches.append(search_news(q_main + " India", "en", qref=q_main))
+        searches.append(search_news(q_main + " fact check", "en", qref=q_main))
+        searches.append(search_news(
+            q_main + " (site:boomlive.in OR site:altnews.in OR "
+            "site:factly.in OR site:newschecker.in OR "
+            "site:vishvasnews.com OR site:factcrescendo.com)",
+            "en", qref=q_main,
+        ))
+
+        if q_entities and q_entities != q_main:
+            searches.append(search_news(q_entities, "en", qref=q_main))
+
+        if weather_search:
+            searches.append(search_news(
+                q_main + " (site:imd.gov.in OR site:mausam.imd.gov.in)",
+                "en", qref=q_main,
+            ))
+
+    if q_native:
+        searches.append(search_news(q_native, lang, qref=q_native))
 
     all_results = []
 
-    for result_list in result_lists:
+    for result_list in searches:
         if result_list:
             all_results.extend(result_list)
 
-    search_ok = any(
-        result is not None
-        for result in result_lists
-    )
+    search_ok = any(result is not None for result in searches)
 
-    # ---------------- MATCHING ----------------
+    # ---------- 6. MATCHING ----------
 
     trusted = []
     fact_checks = []
     related = []
-    others = []
     official_weather = []
 
     seen = set()
 
     for item in all_results:
-        key = (
-            item.get("link", ""),
-            item.get("title", ""),
-        )
+        key = (item.get("link", ""), item.get("title", ""))
 
         if key in seen:
             continue
 
         seen.add(key)
 
-        match_type, score = classify_relevance(
-            query,
-            item["title"],
-        )
-
-        item["match_type"] = match_type
-        item["match_score"] = round(score, 3)
-        item["flag_false"] = is_false_factcheck_headline(
-            item["title"]
-        )
+        match_type, score = classify_relevance(item["qref"], item["title"])
 
         if match_type == "none":
             continue
 
-        domain_name = item["domain"]
+        item["match_type"] = match_type
+        item["match_score"] = round(score, 3)
+        item["flag_false"] = is_false_factcheck_headline(item["title"])
 
-        factchecker = lookup(
-            domain_name,
-            FACT_CHECKERS,
-        )
-
-        trusted_name = lookup(
-            domain_name,
-            TRUSTED,
-        )
-
+        factchecker = lookup(item["domain"], FACT_CHECKERS)
+        trusted_name = lookup(item["domain"], TRUSTED)
         official_name = lookup(
-            domain_name,
-            {
-                domain: "India Meteorological Department"
-                for domain in IMD_DOMAINS
-            },
+            item["domain"], {d: "IMD" for d in IMD_DOMAINS}
         )
 
-        # A fact-check must be a direct headline match.
         if factchecker and match_type == "direct":
             fact_checks.append(item)
 
-        # IMD results are kept separate from general news coverage.
         elif official_name and weather_search:
             if match_type == "direct":
                 official_weather.append(item)
             else:
                 related.append(item)
 
-        # Only direct matches count as supporting coverage.
         elif trusted_name and match_type == "direct":
             trusted.append(item)
 
-        # Related coverage is displayed separately.
         elif match_type == "related":
             related.append(item)
 
+    trusted.sort(key=lambda item: not item["is_indian"])
+
+    indian_sources = sorted({i["source"] for i in trusted if i["is_indian"]})
+    trusted_sources = sorted({i["source"] for i in trusted})
+
+    fact_flagged = any(i["flag_false"] for i in fact_checks)
+    flagged_sources = sorted({
+        i["source"] for i in fact_checks if i["flag_false"]
+    })
+
+    scan_text = english_text or content
+
+    style_hits = style_signals(scan_text)
+    attributed = has_attribution(scan_text)
+    red_flags = hoax_red_flags(scan_text)
+    has_authority = bool(re.search(AUTHORITY, scan_text.lower()))
+
+    site_trusted = lookup(domain, TRUSTED) if is_link else None
+
+    recent_cut = datetime.now() - timedelta(days=7)
+    recent_trusted = [
+        i for i in trusted
+        if i["published"] and i["published"] >= recent_cut
+    ]
+
+    # ---------- 7. SCORING ----------
+    # Positive points = more likely FAKE. Negative = more likely TRUE.
+
+    signals = []
+
+    def sig(label, points, detail):
+        signals.append({"label": label, "points": points, "detail": detail})
+
+    if fact_flagged:
+        sig(
+            "Fact-checker headline disputes a matching claim", 40,
+            "Matching fact-check headline from "
+            + ", ".join(flagged_sources)
+            + " calls a related claim false or misleading.",
+        )
+    elif fact_checks:
+        sig(
+            "Fact-checkers have covered a matching claim", 5,
+            "A fact-checking article matches strongly. Read its conclusion.",
+        )
+
+    n_trusted = len(trusted_sources)
+
+    if n_trusted >= 3:
+        sig(
+            f"{n_trusted} established outlets report this", -35,
+            "Publishers: " + ", ".join(trusted_sources),
+        )
+    elif n_trusted == 2:
+        sig(
+            "2 established outlets report this", -28,
+            "Publishers: " + ", ".join(trusted_sources),
+        )
+    elif n_trusted == 1:
+        sig(
+            "1 established outlet reports this", -12,
+            "Publisher: " + trusted_sources[0],
+        )
+    elif search_ok:
+        penalty = 12 if (has_authority or red_flags) else 5
+        sig(
+            "No established outlet reports this", penalty,
+            "No strongly matching headline from established news sources. "
+            "Important national claims are normally widely reported.",
+        )
+
+    if indian_sources:
+        sig(
+            "Indian news publishers among the matches", -5,
+            "Indian publishers: " + ", ".join(indian_sources),
+        )
+
+    if recent_trusted:
+        sig(
+            "Coverage is recent (last 7 days)", -4,
+            f"{len(recent_trusted)} matching articles from the last 7 days.",
+        )
+
+    if official_weather:
+        sig(
+            "Official IMD result matches", -15,
+            "A matching IMD result was found. Check location and validity.",
+        )
+
+    if is_link:
+        if site_trusted and article_fetched:
+            sig(
+                f"Published by an established source: {site_trusted}", -25,
+                "The domain is on the established-source list. "
+                "This does not guarantee every article is accurate.",
+            )
+        elif not site_trusted:
+            sig(
+                f"Unfamiliar publisher: {domain}", 5,
+                "The domain is not on the established-source list.",
+            )
+
+    if red_flags:
+        sig(
+            f"Hoax-style wording ({len(red_flags)} signals)",
+            min(35, 7 * len(red_flags)),
+            "; ".join(red_flags) + ".",
+        )
+
+    if style_hits:
+        sig(
+            "Sensational writing style", min(16, 8 * len(style_hits)),
+            "; ".join(title for title, _ in style_hits) + ".",
+        )
+
+    if attributed:
+        sig(
+            "Attribution language found", -8,
+            "The text says who made the statements (for example 'said', "
+            "'according to'). This does not verify the source.",
+        )
+    else:
+        sig(
+            "No clear attribution", 3,
+            "The text does not clearly say who made its claims.",
+        )
+
+    if outdated_info["is_outdated"]:
+        sig(
+            "Potentially outdated information", 15,
+            outdated_info["reason"],
+        )
+
+    if not pred.get("error"):
+        conf = float(pred.get("confidence") or 0)
+
+        if pred.get("misleading"):
+            sig(
+                "Text classifier leans misleading (weak signal)",
+                round(conf / 100 * 10),
+                "The writing pattern resembles misleading text. "
+                "This is not proof.",
+            )
         else:
-            others.append(item)
+            sig(
+                "Text classifier leans genuine (weak signal)",
+                -round(conf / 100 * 5),
+                "The writing pattern resembles ordinary news text. "
+                "This is not proof.",
+            )
 
-    trusted.sort(
-        key=lambda item: not item["is_indian"]
-    )
+    fake = 45 + sum(s["points"] for s in signals)
+    fake = max(2, min(98, fake))
 
-    # ---------------- EVIDENCE COUNTS ----------------
+    if not search_ok:
+        # Without any search results, stay close to the middle.
+        fake = max(35, min(65, fake))
 
-    indian_sources = sorted({
-        item["source"]
-        for item in trusted
-        if item["is_indian"]
-    })
+    fake = int(round(fake))
+    true = 100 - fake
 
-    trusted_sources = sorted({
-        item["source"]
-        for item in trusted
-    })
+    if fake >= 70:
+        verdict, level, label = "Fake", "bad", "FAKE"
+    elif fake >= 55:
+        verdict, level, label = "Likely Fake", "bad", "FAKE"
+    elif fake > 45:
+        verdict, level, label = "Uncertain - Verify Further", "warn", "UNCERTAIN"
+    elif fake > 30:
+        verdict, level, label = "Likely Genuine", "good", "TRUE"
+    else:
+        verdict, level, label = "Genuine", "good", "TRUE"
 
-    fact_flagged = any(
-        item["flag_false"]
-        for item in fact_checks
-    )
+    if fake >= 55:
+        confidence = fake
+    elif fake <= 45:
+        confidence = true
+    else:
+        confidence = 50
 
-    style_hits = style_signals(content)
-    attributed = has_attribution(content)
+    confidence_label = f"{fake}% fake  |  {true}% true"
 
-    site_trusted = (
-        lookup(domain, TRUSTED)
-        if is_link else None
-    )
-
-    # ---------------- REASONS ----------------
+    # ---------- 8. REASONS (what the page lists) ----------
 
     reasons = []
+
+    for s in sorted(signals, key=lambda s: -abs(s["points"])):
+        if s["points"] > 0:
+            level_name = "bad" if s["points"] >= 10 else "warn"
+        elif s["points"] < 0:
+            level_name = "good"
+        else:
+            level_name = "warn"
+
+        sign = "+" if s["points"] > 0 else ""
+
+        reasons.append({
+            "level": level_name,
+            "title": f'{s["label"]} ({sign}{s["points"]} fake points)',
+            "detail": s["detail"],
+        })
 
     if date_info["age_days"] is None:
         reasons.append({
             "level": "warn",
             "title": "Publication date unavailable",
             "detail": (
-                "The article date could not be extracted. "
-                "The system will not assume that the claim is current "
-                "or historical."
+                "The article date could not be extracted. The system will "
+                "not assume the claim is current or historical."
             ),
         })
-
     else:
         reasons.append({
-            "level": (
-                "warn"
-                if date_info["age_days"] > 7
-                else "good"
-            ),
-            "title": (
-                "Article date: "
-                + date_info["published_date"]
-            ),
+            "level": "warn" if date_info["age_days"] > 7 else "good",
+            "title": "Article date: " + date_info["published_date"],
+            "detail": f'Published {date_info["age_days"]} days ago.',
+        })
+
+    if lang != "en":
+        names = {"kn": "Kannada", "hi": "Hindi", "auto": "another language"}
+        reasons.append({
+            "level": "good" if translation_ok else "warn",
+            "title": f"Input language: {names.get(lang, lang)}",
             "detail": (
-                f'Published {date_info["age_days"]} days ago. '
-                "Publication date does not establish the event date."
+                "Translated to English for checking and search."
+                if translation_ok else
+                "Translation failed, so checks were limited."
             ),
         })
 
-    if outdated_info["is_outdated"]:
+    if not search_ok:
         reasons.append({
             "level": "warn",
-            "title": "Potentially outdated information",
-            "detail": (
-                outdated_info["reason"]
-                + ". Check the original event date and current updates."
-            ),
+            "title": "News search unavailable",
+            "detail": "The system could not retrieve news search results.",
         })
 
-    if fact_flagged:
-        sources = sorted({
-            item["source"]
-            for item in fact_checks
-            if item["flag_false"]
-        })
-
-        reasons.append({
-            "level": "bad",
-            "title": "Matching fact-check headline disputes the claim",
-            "detail": (
-                "A directly matching fact-check headline from "
-                + ", ".join(sources)
-                + " describes a related claim as false or misleading. "
-                "Read the full fact-check before confirming its conclusion."
-            ),
-        })
-
-    elif fact_checks:
-        reasons.append({
-            "level": "warn",
-            "title": "Directly related fact-check found",
-            "detail": (
-                "A fact-checking article has a strong headline match. "
-                "Its full conclusion still needs to be reviewed."
-            ),
-        })
-
-    if indian_sources:
-        reasons.append({
-            "level": "good",
-            "title": (
-                f"Direct Indian news matches found "
-                f"({len(indian_sources)} sources)"
-            ),
-            "detail": (
-                "Matching Indian publishers: "
-                + ", ".join(indian_sources)
-            ),
-        })
-
-    elif trusted_sources:
-        reasons.append({
-            "level": "good",
-            "title": "Direct established-news matches found",
-            "detail": (
-                "Matching publishers: "
-                + ", ".join(trusted_sources)
-            ),
-        })
-
-    elif related:
+    if related and not trusted:
         reasons.append({
             "level": "warn",
             "title": "Related coverage found, but not direct confirmation",
             "detail": (
                 f"Found {len(related)} articles sharing some topic keywords. "
-                "They are not counted as evidence confirming this claim."
+                "They are not counted as confirming this claim."
             ),
         })
-
-    elif search_ok:
-        reasons.append({
-            "level": "warn",
-            "title": "No sufficiently matching established news coverage",
-            "detail": (
-                "Search did not find a strong headline match. "
-                "This does not prove that the claim is false."
-            ),
-        })
-
-    else:
-        reasons.append({
-            "level": "warn",
-            "title": "News search unavailable",
-            "detail": (
-                "The system could not retrieve news search results."
-            ),
-        })
-
-    if attributed:
-        reasons.append({
-            "level": "good",
-            "title": "Attribution language detected",
-            "detail": (
-                "The text contains phrases identifying a reported source, "
-                "such as officials said, experts stated, or according to. "
-                "This does not independently verify the source."
-            ),
-        })
-
-    else:
-        reasons.append({
-            "level": "warn",
-            "title": "No clear attribution",
-            "detail": (
-                "The article does not clearly identify who made its claims. "
-                "Check whether the statements can be traced to an actual source."
-            ),
-        })
-
-    if weather_search:
-        if official_weather:
-            reasons.append({
-                "level": "good",
-                "title": "Directly matching IMD result found",
-                "detail": (
-                    "A strongly matching IMD result was found. "
-                    "Check its location, issue date, validity period and "
-                    "warning level before confirming the weather claim."
-                ),
-            })
-
-        else:
-            reasons.append({
-                "level": "warn",
-                "title": "No direct IMD match found",
-                "detail": (
-                    "No strongly matching IMD result was found. "
-                    "This does not establish that no active weather warning exists."
-                ),
-            })
-
-    for signal_title, signal_detail in style_hits:
-        reasons.append({
-            "level": "warn",
-            "title": signal_title,
-            "detail": signal_detail,
-        })
-
-    if is_link:
-        if site_trusted:
-            reasons.append({
-                "level": "good",
-                "title": f"Recognised publisher: {site_trusted}",
-                "detail": (
-                    "The domain is on the established-source list. "
-                    "This does not guarantee every article is accurate."
-                ),
-            })
-
-        else:
-            reasons.append({
-                "level": "warn",
-                "title": f"Unfamiliar publisher: {domain}",
-                "detail": (
-                    "The domain is not on the established-source list. "
-                    "This alone does not prove the article is false."
-                ),
-            })
 
     if pred.get("error"):
         reasons.append({
             "level": "warn",
-            "title": "ML prediction unavailable",
-            "detail": pred["error"],
+            "title": "ML analysis unavailable",
+            "detail": "The text classifier could not analyse this input.",
         })
 
-    elif pred["misleading"]:
-        reasons.append({
-            "level": "warn",
-            "title": "Model detected misleading-style patterns",
-            "detail": (
-                "The classifier found the wording closer to examples "
-                "labelled misleading in its training data. "
-                "This is supporting evidence, not proof."
-            ),
-        })
-
-    else:
-        reasons.append({
-            "level": "good",
-            "title": "Writing resembles genuine training examples",
-            "detail": (
-                "The classifier found the wording closer to examples "
-                "labelled genuine. This is not proof that the claim is true."
-            ),
-        })
-
-    # ---------------- FINAL VERDICT ----------------
-
-    # ---------------- FINAL VERDICT ----------------
-
-    if fact_flagged or pred["misleading"]:
-        verdict = "Likely Misleading"
-        level = "bad"
-    elif outdated_info["is_outdated"]:
-        verdict = "Potentially Outdated"
-        level = "warn"
-    elif is_link and article_fetched and site_trusted:
-        verdict = "Authentic Article - Claim Needs Corroboration"
-        level = "warn"
-    elif search_ok and len(trusted_sources) >= 2 and not fact_checks and not style_hits:
-        verdict = "Likely Genuine"
-        level = "good"
-    else:
-        verdict = "Unverified - Be Cautious"
-        level = "warn"
-    # ---------------- TIMELINE ----------------
+    # ---------- 9. TIMELINE + GRAPH ----------
 
     items = []
 
@@ -1090,14 +1209,10 @@ def analyse_input(raw, predict_fn):
         ("trusted", trusted),
         ("factcheck", fact_checks),
         ("official", official_weather),
-        ("related", related),
-        ("other", others),
+        ("related", related[:5]),
     ]:
         for item in article_list:
-            items.append({
-                **item,
-                "kind": kind,
-            })
+            items.append({**item, "kind": kind})
 
     items.sort(
         key=lambda item: (
@@ -1117,17 +1232,15 @@ def analyse_input(raw, predict_fn):
         for item in items[:15]
     ]
 
-    # ---------------- GRAPH ----------------
-
     nodes = [{
         "id": 0,
-        "label": "Claim",
-        "color": "#d92d3a",
+        "label": f"Claim ({fake}% fake)",
+        "color": "#d92d3a" if fake >= 55 else
+                 ("#e67e22" if fake > 45 else "#2ecc71"),
         "size": 26,
     }]
 
     edges = []
-
     source_items = {}
 
     for item in items:
@@ -1142,10 +1255,7 @@ def analyse_input(raw, predict_fn):
         "other": "#95a5a6",
     }
 
-    for index, (source, item) in enumerate(
-        source_items.items(),
-        start=1,
-    ):
+    for index, (source, item) in enumerate(source_items.items(), start=1):
         nodes.append({
             "id": index,
             "label": f"{index}. {source}",
@@ -1153,19 +1263,9 @@ def analyse_input(raw, predict_fn):
             "size": 18,
             "title": item["title"],
         })
+        edges.append({"from": 0, "to": index})
 
-        edges.append({
-            "from": 0,
-            "to": index,
-        })
-
-    # ---------------- COVERAGE SUMMARY ----------------
-
-    dated = [
-        item["published"]
-        for item in items
-        if item["published"]
-    ]
+    dated = [item["published"] for item in items if item["published"]]
 
     if items:
         spread_summary = (
@@ -1184,29 +1284,33 @@ def analyse_input(raw, predict_fn):
         )
 
     elif search_ok:
-        spread_summary = (
-            "No sufficiently matching news coverage was found."
-        )
+        spread_summary = "No sufficiently matching news coverage was found."
 
     else:
         spread_summary = "News search was unavailable."
 
-    # ---------------- FINAL REPORT ----------------
+    # ---------- 10. REPORT ----------
 
     return {
         "input_type": "link" if is_link else "text",
+        "language": lang,
         "domain": domain,
         "title": title,
-        "excerpt": (
-            content[:300] + "..."
-            if len(content) > 300
-            else content
-        ),
+        "excerpt": content[:300] + "..." if len(content) > 300 else content,
+        "english_text": english_text[:600],
         "date": date,
         "date_verification": date_info,
         "outdated_verification": outdated_info,
         "verdict": verdict,
+        "label": label,
         "level": level,
+        "fake_score": fake,
+        "true_score": true,
+        "confidence": confidence,
+        "confidence_label": confidence_label,
+        "score_breakdown": [
+            {"label": s["label"], "points": s["points"]} for s in signals
+        ],
         "model_confidence": pred["confidence"],
         "reasons": reasons,
         "trusted": clean_article_list(trusted),
@@ -1214,12 +1318,8 @@ def analyse_input(raw, predict_fn):
         "related": clean_article_list(related),
         "official_sources": clean_article_list(official_weather),
         "timeline": timeline,
-        "graph": {
-            "nodes": nodes,
-            "edges": edges,
-        },
+        "graph": {"nodes": nodes, "edges": edges},
         "spread_summary": spread_summary,
-        "query": query,
+        "query": q_main,
         "notes": notes,
-
     }

@@ -1,10 +1,11 @@
 import re
 
-
 def clean_text(text):
     text = str(text).lower()
-    # remove the "CITY (Reuters) -" prefix so the model learns content, not the source tag
     text = re.sub(r"^.*?\(reuters\)\s*-?\s*", "", text)
     text = re.sub(r"http\S+|www\.\S+", " ", text)
-    text = re.sub(r"[^a-z\s]", " ", text)
+
+    # Preserve Kannada, Hindi and other Unicode combining marks
+    text = re.sub(r"[^\w\s\u0300-\u036f\u0900-\u0dff]", " ", text, flags=re.UNICODE)
+
     return re.sub(r"\s+", " ", text).strip()

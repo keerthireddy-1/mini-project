@@ -15,6 +15,10 @@
 <section class="panel">
   <div class="verdict {{ report.level }}">
     <span class="badge">{{ report.verdict }}</span>
+        <div class="confidence-box">
+      <h3>Evidence Confidence: {{ report.confidence }}%</h3>
+      <p>{{ report.confidence_label }}</p>
+    </div>
     {% if report.title %}<h3>{{ report.title }}</h3>{% endif %}
     {% if report.domain %}<p class="muted">Source website: {{ report.domain }}</p>{% endif %}
     {% if report.excerpt and not report.title %}<p class="muted">"{{ report.excerpt }}"</p>{% endif %}

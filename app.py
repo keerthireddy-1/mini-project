@@ -35,10 +35,13 @@ METRICS_PATH = os.path.join(BASE, "models", "metrics.json")
 # ---------------- LOAD MODEL ----------------
 
 model = joblib.load(MODEL_PATH) if os.path.exists(MODEL_PATH) else None
-
 vectorizer = joblib.load(VEC_PATH) if os.path.exists(VEC_PATH) else None
 
+HINDI_MODEL_PATH = os.path.join(BASE, "models", "hindi_model.pkl")
+HINDI_VEC_PATH = os.path.join(BASE, "models", "hindi_vectorizer.pkl")
 
+hindi_model = joblib.load(HINDI_MODEL_PATH) if os.path.exists(HINDI_MODEL_PATH) else None
+hindi_vectorizer = joblib.load(HINDI_VEC_PATH) if os.path.exists(HINDI_VEC_PATH) else None
 # ---------------- LOAD METRICS ----------------
 
 def load_metrics():
@@ -57,9 +60,25 @@ def predict(text):
 
     cleaned = clean_text(text)
 
-    vec = vectorizer.transform([cleaned])
+    # Detect Hindi and Kannada
+    has_hindi = any("\u0900" <= char <= "\u097F" for char in text)
+    has_kannada = any("\u0C80" <= char <= "\u0CFF" for char in text)
 
-    score = float(model.decision_function(vec)[0])
+    # Select the appropriate model
+    if has_hindi and hindi_model is not None:
+        selected_model = hindi_model
+        selected_vectorizer = hindi_vectorizer
+        print("Using Hindi model")
+    else:
+        selected_model = model
+        selected_vectorizer = vectorizer
+        print("Using combined model")
+    vec = selected_vectorizer.transform([cleaned])
+
+    prediction = selected_model.predict(vec)[0]
+    print("ML PREDICTION:", prediction)
+
+    score = float(selected_model.decision_function(vec)[0])
 
     confidence = round(
         100 / (1 + math.exp(-2 * abs(score))),
